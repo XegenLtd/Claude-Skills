@@ -8,8 +8,8 @@ once here — with clear, actionable error messages — keeps the skill's own in
 focused on authoring and building plans rather than on HTTP plumbing.
 
 Auth:  reads the bearer token from PROJECTLAYER_API_TOKEN, falling back to
-       CLAUDE_PLUGIN_OPTION_PROJECTLAYER_API_TOKEN (set by Claude Code from the
-       plugin's install prompt).
+       CLAUDE_PLUGIN_OPTION_PROJECTLAYER_API_TOKEN (the token from the plugin's
+       install prompt, passed on by hooks/export-token.sh).
 Base:  the live ProjectLayer SaaS at https://projectlayer.app/api/v1 (fixed).
 
 Usage:
@@ -100,9 +100,10 @@ def _token() -> str:
     # Two supported sources, in priority order:
     #  1. PROJECTLAYER_API_TOKEN — an explicit env var, for CLI/CI or power users who
     #     want to override the configured value.
-    #  2. CLAUDE_PLUGIN_OPTION_PROJECTLAYER_API_TOKEN — injected by Claude Code from the
-    #     plugin's userConfig prompt (stored securely in the OS keychain). This is how a
-    #     normal user supplies the token: they paste it once when enabling the plugin.
+    #  2. CLAUDE_PLUGIN_OPTION_PROJECTLAYER_API_TOKEN — the value from the plugin's
+    #     userConfig prompt. Claude Code gives it to hooks only, so the SessionStart hook
+    #     (hooks/export-token.sh) passes it on to Bash commands. This is how a normal
+    #     user supplies the token: they paste it once when enabling the plugin.
     # Strip whitespace: a trailing newline or space (common with copy-paste or
     # `export X=$(cat file)`) would otherwise be sent in the Authorization header and
     # rejected as a 401, which looks confusingly like a bad key. Treat whitespace-only
@@ -114,8 +115,8 @@ def _token() -> str:
     if not token:
         _fail(
             "No ProjectLayer API token found. If you installed this as a plugin, enable it "
-            "and paste your token when prompted (Claude Code stores it securely). Otherwise "
-            "set it in your environment:\n"
+            "and paste your token when prompted, then start a new session (the token is only "
+            "picked up at session start). Otherwise set it in your environment:\n"
             "    export PROJECTLAYER_API_TOKEN=pl_live_xxx"
         )
     return token
