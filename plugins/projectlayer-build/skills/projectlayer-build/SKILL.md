@@ -63,13 +63,15 @@ The bundled script talks to the API. It needs a write-scoped ProjectLayer API to
 it reads from either of these (checked in this order):
 
 1. `PROJECTLAYER_API_TOKEN` — an environment variable (for CLI/CI or manual use).
-2. `CLAUDE_PLUGIN_OPTION_PROJECTLAYER_API_TOKEN` — injected automatically by Claude Code
-   when the plugin is installed: the user is prompted for the token on enable and it's
-   stored securely in the OS keychain. Normal users don't set anything by hand.
+2. `CLAUDE_PLUGIN_OPTION_PROJECTLAYER_API_TOKEN` — the token the user entered when
+   enabling the plugin. The plugin's SessionStart hook passes it to Bash commands, so a
+   token entered or changed mid-session only takes effect in a new session. Normal users
+   don't set anything by hand.
 
 If neither is present the script explains how to supply one — surface that to the user
 rather than trying to guess a token. If you installed the plugin but were never prompted,
-re-enable it (`/plugin` → Installed → enable) to trigger the config prompt. Tokens are
+re-enable it (`/plugin` → Installed → enable) to trigger the config prompt, then start a
+new session. Tokens are
 issued from **Settings → API Keys** in the ProjectLayer portal.
 
 The plugin targets the hosted ProjectLayer SaaS at `https://projectlayer.app` only; the API

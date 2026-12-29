@@ -1,0 +1,16 @@
+{
+  "description": "Makes the saved ProjectLayer API token available to the skill's script",
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/export-token.sh\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}
