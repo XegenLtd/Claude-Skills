@@ -62,6 +62,10 @@ import urllib.request
 # so the base URL is fixed rather than configurable.
 BASE_URL = "https://projectlayer.app/api/v1"
 
+# Cloudflare, in front of the API, blocks urllib's default "Python-urllib/x.y" with a 403
+# (error 1010) before the request reaches ProjectLayer, so identify the client by name.
+USER_AGENT = "projectlayer-build (+https://projectlayer.app)"
+
 # List endpoints are paginated (default 25, max 100 per page), so every list is fetched
 # page by page. PAGE_SIZE keeps requests few; MAX_PAGES is a safety net against an
 # endless loop if the API ever returns malformed pagination metadata.
@@ -155,6 +159,7 @@ def _request(method: str, path: str, params: dict | None = None, body=None):
     headers = {
         "Authorization": f"Bearer {_token()}",
         "Accept": "application/json",
+        "User-Agent": USER_AGENT,
     }
     data = None
     if body is not None:
