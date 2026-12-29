@@ -62,9 +62,13 @@ portal can publish a task's test steps to their customer for acceptance testing 
 **Setup:** you need a **write-scoped** API token from your
 [projectlayer.app](https://projectlayer.app) account (Settings → API Keys).
 
-When you install the plugin, Claude Code **prompts you for the token** and stores it
-securely in your OS keychain — nothing to configure by hand. (Not prompted? Re-enable the
-plugin from `/plugin` → **Installed**.)
+When you install the plugin, Claude Code **prompts you for the token** and saves it in its
+credential store. Then **start a new session**: the token is picked up at session start.
+(Not prompted? Run `/plugin configure projectlayer-build@xegen-skills`.)
+
+At session start the plugin makes the token available, as an environment variable, to the
+commands Claude runs in that session. To do that, Claude Code keeps a copy in a file under
+`~/.claude/session-env/` that only your user account can read.
 
 If you'd rather supply it yourself — e.g. for CI or scripting — set an environment variable
 instead, which takes precedence over the prompt:
@@ -90,6 +94,7 @@ Claude-Skills/                          ← this repo (the marketplace)
     └── projectlayer-build/
         ├── .claude-plugin/
         │   └── plugin.json             ← this plugin's manifest
+        ├── hooks/                      ← passes the saved token to the skill's script
         └── skills/
             └── projectlayer-build/
                 ├── SKILL.md
