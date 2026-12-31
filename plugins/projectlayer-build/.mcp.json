@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "projectlayer": {
+      "command": "python3",
+      "args": ["-B", "${CLAUDE_PLUGIN_ROOT}/skills/projectlayer-build/scripts/mcp_server.py"],
+      "env": {
+        "CLAUDE_PLUGIN_OPTION_PROJECTLAYER_API_TOKEN": "${user_config.projectlayer_api_token}"
+      }
+    }
+  }
+}

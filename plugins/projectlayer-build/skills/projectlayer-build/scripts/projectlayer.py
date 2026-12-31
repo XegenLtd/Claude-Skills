@@ -7,9 +7,12 @@ handful of calls with the same auth header and the same error handling. Doing th
 once here — with clear, actionable error messages — keeps the skill's own instructions
 focused on authoring and building plans rather than on HTTP plumbing.
 
+The skill calls these commands through mcp_server.py, which exposes them as MCP tools.
+Running this file directly is for use outside Claude, e.g. in CI.
+
 Auth:  reads the bearer token from PROJECTLAYER_API_TOKEN, falling back to
        CLAUDE_PLUGIN_OPTION_PROJECTLAYER_API_TOKEN (the token from the plugin's
-       install prompt, passed on by hooks/export-token.sh).
+       install prompt, which Claude Code gives to the MCP server only).
 Base:  the live ProjectLayer SaaS at https://projectlayer.app/api/v1 (fixed).
 
 Usage:
@@ -48,6 +51,8 @@ Write operations: update-status, set-plan, set-test-steps, record-result, sign-o
 create-task, accept-intake, reject-intake and convert-intake. Everything else is
 read-only.
 """
+
+from __future__ import annotations
 
 import argparse
 import json
@@ -104,28 +109,35 @@ def _fail(message: str, code: int = 1):
     sys.exit(code)
 
 
-def _token() -> str:
+def _find_token() -> str:
     # Two supported sources, in priority order:
     #  1. PROJECTLAYER_API_TOKEN — an explicit env var, for CLI/CI or power users who
     #     want to override the configured value.
     #  2. CLAUDE_PLUGIN_OPTION_PROJECTLAYER_API_TOKEN — the value from the plugin's
-    #     userConfig prompt. Claude Code gives it to hooks only, so the SessionStart hook
-    #     (hooks/export-token.sh) passes it on to Bash commands. This is how a normal
-    #     user supplies the token: they paste it once when enabling the plugin.
+    #     userConfig prompt, which .mcp.json passes to the MCP server and nothing else.
+    #     This is how a normal user supplies the token.
     # Strip whitespace: a trailing newline or space (common with copy-paste or
     # `export X=$(cat file)`) would otherwise be sent in the Authorization header and
     # rejected as a 401, which looks confusingly like a bad key. Treat whitespace-only
     # as unset so the user gets the "no token" guidance instead.
-    token = (
+    return (
         (os.environ.get("PROJECTLAYER_API_TOKEN") or "").strip()
         or (os.environ.get("CLAUDE_PLUGIN_OPTION_PROJECTLAYER_API_TOKEN") or "").strip()
     )
+
+
+def has_token() -> bool:
+    return bool(_find_token())
+
+
+def _token() -> str:
+    token = _find_token()
     if not token:
         _fail(
-            "No ProjectLayer API token found. If you installed this as a plugin, enable it "
-            "and paste your token when prompted, then start a new session (the token is only "
-            "picked up at session start). Otherwise set it in your environment:\n"
-            "    export PROJECTLAYER_API_TOKEN=pl_live_xxx"
+            "No ProjectLayer API token found. Set it in your environment:\n"
+            "    export PROJECTLAYER_API_TOKEN=pl_live_xxx\n"
+            "The token saved by the Claude Code plugin is only available to the plugin's "
+            "MCP tools, not to this script."
         )
     return token
 
@@ -391,7 +403,13 @@ def cmd_update_status(args):
     _print(_call("PATCH", f"/tasks/{task_id}/status", body={"status": status}))
 
 
+class InlineText(str):
+    """Text given directly where a command would otherwise take a file path."""
+
+
 def _read_input(path: str | None, what: str) -> str:
+    if isinstance(path, InlineText):
+        return str(path)
     # Multi-line input is read from a file (or stdin) rather than an argv string — that
     # avoids shell-quoting pitfalls with newlines and quotes.
     if path in (None, "-"):
@@ -406,7 +424,7 @@ def _read_input(path: str | None, what: str) -> str:
 def cmd_set_plan(args):
     plan = _read_input(args.file, "plan").strip()
     if not plan:
-        _fail("Refusing to write an empty plan. Provide plan text via --file or stdin.")
+        _fail("Refusing to write an empty plan.")
 
     task_id = _resolve_task_id(args.identifier)
     # Writes the generated plan (stored as Markdown) into the task's claude_plan field via
@@ -517,7 +535,7 @@ def cmd_record_result(args):
         _fail(f"'{args.result}' is not a valid result. Use one of: {', '.join(VALID_RESULTS)}.")
     note = (args.note or "").strip() or None
     if result == "fail" and not note:
-        _fail("A failed step needs a --note describing what happened instead.")
+        _fail("A failed step needs a note describing what happened instead.")
     if not str(args.result_id).isdigit():
         _fail(f"'{args.result_id}' is not a result id (see get-test-run ... current).")
 
@@ -546,7 +564,7 @@ def _choice(value: str | None, allowed: tuple, what: str) -> str | None:
 
 def _points(value: int) -> int:
     if value < 0 or value > 10000:
-        _fail("--story-points must be between 0 and 10000.")
+        _fail("Story points must be between 0 and 10000.")
     return value
 
 
@@ -564,7 +582,7 @@ def _check_epic_applied(result, wanted) -> None:
 def cmd_create_task(args):
     title = (args.title or "").strip()
     if not title:
-        _fail("A non-empty --title is required.")
+        _fail("A non-empty title is required.")
     if len(title) > 500:
         _fail("The title is too long; keep it to 500 characters.")
 
@@ -673,7 +691,7 @@ def cmd_convert_intake(args):
     if args.title is not None:
         title = args.title.strip()
         if not title:
-            _fail("--title cannot be empty.")
+            _fail("The title cannot be empty.")
         body["title"] = title
     if args.description_file:
         body["description"] = _read_input(args.description_file, "description").strip()
