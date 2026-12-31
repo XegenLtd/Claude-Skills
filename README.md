@@ -63,21 +63,31 @@ portal can publish a task's test steps to their customer for acceptance testing 
 [projectlayer.app](https://projectlayer.app) account (Settings → API Keys).
 
 When you install the plugin, Claude Code **prompts you for the token** and saves it in its
-credential store. Then **start a new session**: the token is picked up at session start.
-(Not prompted? Run `/plugin configure projectlayer-build@xegen-skills`.)
+credential store. Then **start a new session**. (Not prompted? Run
+`/plugin configure projectlayer-build@xegen-skills`.)
 
-At session start the plugin makes the token available, as an environment variable, to the
-commands Claude runs in that session. To do that, Claude Code keeps a copy in a file under
-`~/.claude/session-env/` that only your user account can read.
+The plugin talks to ProjectLayer through a small MCP server that it bundles. Claude Code
+gives the token to that server only: it isn't in the environment of the commands Claude
+runs, and Claude never sees it. The first time Claude uses one of the server's tools, Claude
+Code may ask you to allow it.
 
-If you'd rather supply it yourself — e.g. for CI or scripting — set an environment variable
-instead, which takes precedence over the prompt:
+**Upgrading from 1.4.2–1.6.1?** Those versions put the token in the environment of every
+command in every session, and left copies in `~/.claude/session-env/`. After updating, close
+any open sessions and delete the copies:
+
+```bash
+grep -rlZ PROJECTLAYER_API_TOKEN ~/.claude/session-env | xargs -0 rm -f
+```
+
+To use the bundled script yourself, e.g. in CI, set the token in the environment. If it's
+set where you start Claude Code, it's used instead of the saved token, but every command
+Claude runs can then read it.
 
 ```bash
 export PROJECTLAYER_API_TOKEN=pl_live_xxx
 ```
 
-Requires Python 3 (standard library only). The skill is model-invoked — just ask, e.g.
+Requires Python 3 (standard library only), available as `python3`. The skill is model-invoked — just ask, e.g.
 *"Write a plan for API-42 and push it back"*, *"Build API-42"* or
 *"Fix whatever failed testing on API-42"* — using your own task keys. Each project's key
 prefix is whatever you chose when creating the project.
@@ -94,12 +104,14 @@ Claude-Skills/                          ← this repo (the marketplace)
     └── projectlayer-build/
         ├── .claude-plugin/
         │   └── plugin.json             ← this plugin's manifest
-        ├── hooks/                      ← passes the saved token to the skill's script
+        ├── .mcp.json                   ← starts the MCP server and gives it the saved token
         └── skills/
             └── projectlayer-build/
                 ├── SKILL.md
-                └── scripts/...
+                └── scripts/            ← the MCP server and the API client it uses
 ```
 
 Only `plugin.json` / `marketplace.json` go inside a `.claude-plugin/` folder. Everything
 else (`skills/`, `scripts/`, …) sits at the plugin root.
+
+Run the tests with `python3 -m unittest discover tests`.

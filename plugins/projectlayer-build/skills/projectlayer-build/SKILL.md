@@ -19,7 +19,7 @@ description: >-
   related work, with progress), user stories and other types, and filed under an epic
   (e.g. "create an epic for checkout", "add a story to the Checkout epic", "how far along
   is the epic?").
-compatibility: Requires the PROJECTLAYER_API_TOKEN environment variable and network access to projectlayer.app.
+compatibility: Requires the projectlayer MCP server bundled with this plugin, Python 3 and network access to projectlayer.app.
 ---
 
 # ProjectLayer Build
@@ -62,20 +62,22 @@ actually done here* — reconcile the two rather than following either blindly.
 
 ## Prerequisites
 
-The bundled script talks to the API. It needs a write-scoped ProjectLayer API token, which
-it reads from either of these (checked in this order):
+The plugin's `projectlayer` MCP server talks to the API. Its tools are named
+`mcp__plugin_projectlayer-build_projectlayer__<tool>`; this skill uses the short name, so
+`get_task` means `mcp__plugin_projectlayer-build_projectlayer__get_task`. If they're listed
+as deferred, load them with ToolSearch first.
 
-1. `PROJECTLAYER_API_TOKEN` — an environment variable (for CLI/CI or manual use).
-2. `CLAUDE_PLUGIN_OPTION_PROJECTLAYER_API_TOKEN` — the token the user entered when
-   enabling the plugin. The plugin's SessionStart hook passes it to Bash commands, so a
-   token entered or changed mid-session only takes effect in a new session. Normal users
-   don't set anything by hand.
+Claude Code gives the user's saved API token to that server and nothing else, so you never
+see or handle it. Don't look for the token, ask the user to paste it into the chat, or call
+the API with Bash.
 
-If neither is present the script explains how to supply one — surface that to the user
-rather than trying to guess a token. If you installed the plugin but were never prompted,
-re-enable it (`/plugin` → Installed → enable) to trigger the config prompt, then start a
-new session. Tokens are
-issued from **Settings → API Keys** in the ProjectLayer portal.
+Claude Code doesn't start the server until a token is saved. So if the tools are missing,
+ask the user to run `/plugin configure projectlayer-build@xegen-skills`, enter their token
+and start a new session. If they've already done that, ask them to check the server in
+`/mcp`; it needs `python3` on the PATH.
+
+The token must have the **write** scope, and is issued from **Settings → API Keys** in the
+ProjectLayer portal.
 
 The plugin targets the hosted ProjectLayer SaaS at `https://projectlayer.app` only; the API
 base URL is fixed and not configurable.
@@ -87,54 +89,45 @@ user to issue a write-scoped token rather than retrying.
 The API key acts as the ProjectLayer user who created it, so everything you write
 (statuses, test results, sign-offs) is recorded as that person.
 
-All API access goes through the bundled script so you don't re-derive auth and error
-handling each time. From the skill directory:
+| Tool | Arguments (optional ones in brackets) |
+|---|---|
+| `list_projects` | |
+| `list_tasks` | [`project`, `has_plan`, `status`, `test_outcome`, `type`, `epic`, `limit`] |
+| `list_epics` | [`project`, `include_finished`] |
+| `get_task` | `identifier` |
+| `update_status` (write) | `identifier`, `status` |
+| `set_plan` (write) | `identifier`, `plan` |
+| `get_test_steps` | `identifier` |
+| `set_test_steps` (write) | `identifier`, `steps` |
+| `list_test_runs` | `identifier` |
+| `get_test_run` | `identifier`, [`run`] |
+| `record_result` (write) | `identifier`, `result_id`, `result`, [`note`] |
+| `sign_off` (write) | `identifier` |
+| `create_task` (write) | `project`, `title`, [`description`, `plan`, `priority`, `type`, `assignee`, `milestone`, `epic`, `story_points`] |
+| `list_intake` | [`project`, `status`, `limit`] |
+| `get_intake` | `identifier` |
+| `accept_intake`, `reject_intake` (write) | `identifier` |
+| `convert_intake` (write) | `identifier`, [`title`, `description`, `priority`, `type`, `assignee`, `milestone`, `epic`, `story_points`] |
 
-```bash
-python scripts/projectlayer.py list-projects
-python scripts/projectlayer.py list-tasks [--project N] [--has-plan] [--status S[,S...]] \
-                                          [--test-outcome O] [--type T[,T...]] \
-                                          [--epic ID|KEY|none] [--limit N]
-python scripts/projectlayer.py list-epics [--project N] [--include-finished]
-python scripts/projectlayer.py get-task <id-or-task-key>          # e.g. 42 or API-42
-python scripts/projectlayer.py update-status <id-or-task-key> <status>
-python scripts/projectlayer.py set-plan <id-or-task-key> --file plan.md   # or pipe via stdin
-python scripts/projectlayer.py get-test-steps <id-or-task-key>
-python scripts/projectlayer.py set-test-steps <id-or-task-key> --file steps.json
-python scripts/projectlayer.py list-test-runs <id-or-task-key>
-python scripts/projectlayer.py get-test-run <id-or-task-key> [RUN_NUMBER|current]
-python scripts/projectlayer.py record-result <id-or-task-key> <result-id> <pass|fail|pending> [--note TEXT]
-python scripts/projectlayer.py sign-off <id-or-task-key>
-python scripts/projectlayer.py create-task --project N --title TEXT [--description-file PATH] \
-                                           [--priority P] [--type T] [--assignee N] \
-                                           [--milestone N] [--plan-file PATH] \
-                                           [--epic ID|KEY] [--story-points N]
-python scripts/projectlayer.py list-intake [--project N] [--status S[,S...]] [--limit N]
-python scripts/projectlayer.py get-intake <intake-id>
-python scripts/projectlayer.py accept-intake <intake-id>
-python scripts/projectlayer.py reject-intake <intake-id>
-python scripts/projectlayer.py convert-intake <intake-id> [--title TEXT] [--description-file PATH] \
-                                              [--priority P] [--type T] [--assignee N] [--milestone N] \
-                                              [--epic ID|KEY] [--story-points N]
-```
+For tasks, `identifier` is a numeric id or a task key (`42` or `API-42`). `status` and
+`type` filters take a list. Plans, descriptions and test steps are passed as the text
+itself, not a file path.
 
-Each prints JSON. On error it prints a clear message to stderr and exits non-zero; exit
-code **3** means the ProjectLayer server doesn't support the feature yet (test steps — see
-B5 — processing Intake items — see Flow F — or epics — see Flow E). `update-status`, `set-plan`,
-`set-test-steps`, `record-result`, `sign-off`, `create-task`, `accept-intake`,
-`reject-intake` and `convert-intake` are the write operations; the rest are read-only. The list commands fetch every page, so what they
-return is the complete list, not just the first page.
+Each tool returns JSON, or an error saying what went wrong. An error starting
+`UNSUPPORTED:` means the ProjectLayer server doesn't support the feature yet (test steps —
+see B5 — processing Intake items — see Flow F — or epics — see Flow E). The list tools
+fetch every page, so what they return is the complete list, not just the first page.
 
 ## Identify the task (both flows start here)
 
 Map what the user said to a specific task id:
 
 - **They gave a task key or id** ("plan API-42", "build task 42") → go straight to
-  `get-task API-42`.
+  `get_task` with `API-42`.
 - **They named a project or were vague** ("plan the next open task", "start on the export
-  work") → `list-projects` to find the project, then `list-tasks --project N` (add
-  `--has-plan` when building, since building needs a plan, and `--status open,in_progress`
-  to leave out finished work). Show the candidates and confirm
+  work") → `list_projects` to find the project, then `list_tasks` with that `project` (add
+  `has_plan: true` when building, since building needs a plan, and
+  `status: ["open", "in_progress"]` to leave out finished work). Show the candidates and confirm
   which one before doing real work — guessing wastes effort.
 
 ---
@@ -147,7 +140,7 @@ actually asks for.
 
 ### A1. Fetch and understand the description
 
-`get-task <id>` returns the task. The `description` is **HTML** (e.g. `<ol><li>...</li></ol>`)
+`get_task` returns the task. The `description` is **HTML** (e.g. `<ol><li>...</li></ol>`)
 — read it as rendered content and extract the real requirements, don't treat tags as text.
 Read the `title` too. If the description is thin or ambiguous, ask the user to clarify
 rather than inventing scope — a plan built on guesses wastes the build that follows.
@@ -174,14 +167,10 @@ plan is cheap to adjust now and expensive to redo after building.
 
 ### A3. Push the plan back to ProjectLayer
 
-Write the plan Markdown to a file, then set it on the task:
-
-```bash
-python scripts/projectlayer.py set-plan <id-or-key> --file /tmp/plan.md
-```
+Call `set_plan` with the task's `identifier` and the whole Markdown text as `plan`.
 
 This PATCHes the task's `claude_plan` field (and nothing else); the server stamps
-`plan_updated_at` and flips `has_plan` to true. `set-plan` refuses an empty plan and
+`plan_updated_at` and flips `has_plan` to true. `set_plan` refuses an empty plan and
 verifies the plan actually stored — it fails loudly if the response comes back without it.
 On a `403`, the token lacks the write scope (see Prerequisites). If a write fails for any
 reason, the plan text isn't lost — surface it to the user so nothing is wasted.
@@ -195,7 +184,7 @@ to re-fetch.
 
 ### B1. Fetch and read the plan
 
-`get-task <id>` returns the task, including `claude_plan`. That field is **Markdown**, and
+`get_task` returns the task, including `claude_plan`. That field is **Markdown**, and
 in practice reads as numbered steps, e.g.:
 
 ```markdown
@@ -227,11 +216,8 @@ are wired. Code you write should read like it was always there. This step is wha
 ### B3. Mark the task in progress
 
 Once you've confirmed the task and are about to start building, reflect that in
-ProjectLayer so the board and the assignee/reporter stay in sync:
-
-```bash
-python scripts/projectlayer.py update-status <id-or-key> in_progress
-```
+ProjectLayer so the board and the assignee/reporter stay in sync: call `update_status`
+with `in_progress`.
 
 Do this only when you're genuinely starting the work, not while still deciding which task
 to build — the change is logged in the task's activity feed and notifies people. If the
@@ -288,23 +274,19 @@ Good steps:
   steps. Keep them free of internal detail (staff-only pages, admin logins, internal
   ticket numbers, names of colleagues), and phrase them so a customer could follow them.
 
-Show the steps to the user before sending them, unless they've said to just do it. Then:
+Show the steps to the user before sending them, unless they've said to just do it. Then
+call `set_test_steps` with that list as `steps`, followed by `update_status` with `testing`.
 
-```bash
-python scripts/projectlayer.py set-test-steps <id-or-key> --file /tmp/steps.json
-python scripts/projectlayer.py update-status <id-or-key> testing
-```
-
-`set-test-steps` replaces the whole script. Moving to `testing` starts a new round with
+`set_test_steps` replaces the whole script. Moving to `testing` starts a new round with
 every step pending, and notifies the assignee, reporter and watchers. Don't record results
 or sign off yourself — a person does that, unless the user explicitly asks you to (see
 **Run the tests**).
 
-- `set-test-steps` returns **409** while the task is already in Testing, because the
+- `set_test_steps` returns **409** while the task is already in Testing, because the
   script is frozen under a tester. Tell the user rather than moving the task out of
   Testing to force it.
-- **Exit code 3** means this ProjectLayer server doesn't support test steps yet. Fall back
-  to marking the task done instead: `update-status <id-or-key> done`.
+- An **`UNSUPPORTED:`** error means this ProjectLayer server doesn't support test steps yet. Fall back
+  to marking the task done instead: `update_status` with `done`.
 - Marking a task `done` returns **409** if it's blocked by open tasks; the message lists
   them. Leave it where it is and tell the user which tasks are blocking it.
 
@@ -327,11 +309,11 @@ to `in_progress`, and posts a comment quoting the step and what the tester saw.
 
 ### C1. Find the failure
 
-- Given a task → `list-test-runs <id-or-key>`; the newest round is first.
-- Otherwise → `list-tasks --status in_progress --test-outcome failed` (add `--project N` if
-  they named one) lists every task whose latest round failed. Confirm which to work on.
+- Given a task → `list_test_runs`; the newest round is first.
+- Otherwise → `list_tasks` with `status: ["in_progress"]` and `test_outcome: "failed"` (add
+  `project` if they named one) lists every task whose latest round failed. Confirm which to work on.
 
-Then `get-test-run <id-or-key> <run_number>` for the failed round. Its `results` show which
+Then `get_test_run` with the failed round's number as `run`. Its `results` show which
 step failed and the tester's `note`; steps after it may still be `pending`, because a round
 ends at the first fail.
 
@@ -344,9 +326,9 @@ debug from there rather than patching the symptom.
 ### C3. Send it back for testing
 
 If the fail showed the step itself was wrong or unclear (not the code), fix the step with
-`set-test-steps` — the task is out of Testing now, so the script can be edited. Earlier
-rounds keep their own copy, so history isn't affected. Then `update-status <id-or-key>
-testing` to start a new round, which re-runs the whole script. Report what failed, what you
+`set_test_steps` — the task is out of Testing now, so the script can be edited. Earlier
+rounds keep their own copy, so history isn't affected. Then `update_status` with
+`testing` to start a new round, which re-runs the whole script. Report what failed, what you
 changed, and that it's back in testing.
 
 ---
@@ -357,15 +339,15 @@ Only do this when the user explicitly asks you to run the tests or sign off. A r
 sign-off you record is attributed to the API key's creator, not to a tester, so it
 shouldn't happen by default.
 
-1. `get-test-run <id-or-key> current` — the open round and its `results`, each with an
+1. `get_test_run` with `run: "current"` — the open round and its `results`, each with an
    `id`. (404 means the task isn't in Testing.)
 2. Work through the steps in order, doing what each one says as closely as you can (run
-   the app, call the page, check the output). Record each with `record-result <id-or-key>
-   <result-id> pass`, or `fail --note "What happened instead"`. A fail ends the round and
+   the app, call the page, check the output). Record each with `record_result` as
+   `pass`, or as `fail` with a `note` saying what happened instead. A fail ends the round and
    moves the task back to `in_progress` — switch to **Fix a failed test**. If you can't
    perform a step yourself (it needs a real device, a human judgment, an account you don't
    have), stop and tell the user rather than guessing a result.
-3. When every step has passed, the result response says `all_passed: true`. Only `sign-off`
+3. When every step has passed, the result response says `all_passed: true`. Only `sign_off`
    if the user asked you to; it closes the round and marks the task done (409 if it's
    blocked by open tasks). Otherwise tell the user it's ready for them to sign off.
 
@@ -378,12 +360,12 @@ describes. It only creates the task — don't plan or build it unless asked (tha
 
 ### E1. Pick the project
 
-If the user didn't say which project, `list-projects` and confirm. The task's key prefix
+If the user didn't say which project, `list_projects` and confirm. The task's key prefix
 comes from the project, so the right project matters.
 
 ### E2. Check it isn't already there
 
-`list-tasks --project N --status open,in_progress,on_hold,testing` and scan titles for the
+`list_tasks` with the `project` and `status: ["open", "in_progress", "on_hold", "testing"]` and scan titles for the
 same problem. If one matches, tell the user and offer to add to it (or skip) rather than
 raising a duplicate.
 
@@ -400,16 +382,12 @@ raising a duplicate.
   above `high` if the user says so. Use `user_story` for a user-facing slice of value
   ("As a shopper I can pay by card"), `epic` for a large body of work that groups several
   of those (see **Epics** below), and `bug` for a defect.
-- **Story points** (`--story-points`) only if the user gave a number or asked you to
+- **Story points** (`story_points`) only if the user gave a number or asked you to
   estimate; never invent one.
 - Don't set an assignee or milestone unless the user named one.
 
-Show the draft and confirm before creating, unless they've said to just do it. Then:
-
-```bash
-python scripts/projectlayer.py create-task --project N --title "..." \
-    --description-file /tmp/ticket.html --type bug --priority high
-```
+Show the draft and confirm before creating, unless they've said to just do it. Then
+call `create_task` with the `project`, `title`, `description`, `type` and `priority`.
 
 The response is the new task; report its `task_key`. If the user wants it planned or built
 next, carry on with Flow A or B using that task.
@@ -419,22 +397,22 @@ next, carry on with Flow A or B using that task.
 An **epic** is a container for a large body of work. The hierarchy is
 **Epic → item (user story, task, bug…) → subtask**.
 
-- Create an epic with `create-task --type epic`. Give it a clear outcome as its title and
+- Create an epic with `create_task` and `type: "epic"`. Give it a clear outcome as its title and
   describe the goal and scope in the description; don't put steps in it — those are its
   stories.
-- To put work under an epic, find it with `list-epics --project N` and pass
-  `--epic <id-or-key>` to `create-task` (or `convert-intake`). Check the epic's title
+- To put work under an epic, find it with `list_epics` and pass its id or
+  key as `epic` to `create_task` (or `convert_intake`). Check the epic's title
   matches what the user means before filing under it; if there's no fitting epic, say so
   and offer to create one rather than leaving the story loose.
-- `list-tasks --epic <id-or-key>` lists an epic's items; `--epic none` lists items with no
-  epic. `get-task <epic>` includes `epic_progress` (items and story points, done and total).
+- `list_tasks` with `epic` lists an epic's items; `epic: "none"` lists items with no
+  epic. `get_task` on an epic includes `epic_progress` (items and story points, done and total).
 - Epics are containers, not planned work: they never go on the board, in a sprint or on the
   Product Backlog, so don't try to plan, estimate or build an epic itself — work through
   its stories (Flow A/B). An epic can't belong to another epic, a subtask uses its
   parent's epic (set it on the parent), and a task with subtasks can't become an epic.
 - An epic can't be marked `done`/`closed` while any item is unfinished (409 lists them).
   Finish or move those first; don't force it.
-- Exit code **3** from these commands means the server doesn't support epics yet.
+- An `UNSUPPORTED:` error from these tools means the server doesn't support epics yet.
 
 ---
 
@@ -446,14 +424,12 @@ each pending item and decides what happens to it. Each change is recorded and ma
 people, so confirm the plan with the user before acting on it.
 
 The API key's user needs the `backlog.manage` permission to accept, reject or convert (a
-`403` mentioning it means they don't — tell the user rather than retrying). Exit code **3**
-means this server can't process Intake through the API yet; fall back to the portal.
+`403` mentioning it means they don't — tell the user rather than retrying). An `UNSUPPORTED:`
+error means this server can't process Intake through the API yet; fall back to the portal.
 
 ### F1. Find what's waiting
 
-```bash
-python scripts/projectlayer.py list-intake --status pending [--project N]
-```
+Call `list_intake` with `status: ["pending"]`, and the `project` if there is one.
 
 List rows carry the title, priority, source (`source_service` is `sentry` for Sentry
 errors) and `source_ticket_url`, but not the description. Statuses are `pending`,
@@ -465,7 +441,7 @@ first and ask where to start.
 
 ### F2. Read each item
 
-`get-intake <id>` returns the full `description`. For a **Sentry** item it's plain text
+`get_intake` returns the full `description`. For a **Sentry** item it's plain text
 with the issue short id, level, culprit (the code location), event count, first/last seen
 and the Sentry link; a "Regressed in Sentry" note means it was resolved before and came
 back. The link needs a Sentry login, so don't try to fetch it; work from what's in the
@@ -473,7 +449,7 @@ item and, if it names a code location, from the repository.
 
 Then check for overlap before deciding:
 
-- `list-tasks --project N --status open,in_progress,on_hold,testing` — is there already a
+- `list_tasks` with the `project` and `status: ["open", "in_progress", "on_hold", "testing"]` — is there already a
   task for this?
 - The other pending items — the same culprit often appears as several issues.
 
@@ -481,11 +457,11 @@ Then check for overlap before deciding:
 
 For every item choose one outcome and a one-line reason:
 
-| Outcome | When | Command |
+| Outcome | When | Tool |
 |---|---|---|
-| **Convert** | A real problem someone should act on | `convert-intake` |
-| **Reject** | Noise, a duplicate of an existing task or item, already fixed, or not actionable | `reject-intake` |
-| **Accept** | Valid, but not being scheduled yet | `accept-intake` |
+| **Convert** | A real problem someone should act on | `convert_intake` |
+| **Reject** | Noise, a duplicate of an existing task or item, already fixed, or not actionable | `reject_intake` |
+| **Accept** | Valid, but not being scheduled yet | `accept_intake` |
 | **Leave pending** | Needs information you don't have — say what | (nothing) |
 
 Don't convert on the strength of a title alone: read the description, and look at the code
@@ -496,23 +472,19 @@ get a go-ahead, unless they've said to just process them.
 ### F4. Convert well
 
 A converted item becomes a task, so write the task the way Flow E would. The raw Sentry
-title is the exception message plus a `[Sentry]` prefix and is often unclear; override it:
+title is the exception message plus a `[Sentry]` prefix and is often unclear; override it by
+passing `convert_intake` a clear `title`, such as "Checkout fails with TypeError when the
+basket is empty", along with the `description`, `type` and `priority`.
 
-```bash
-python scripts/projectlayer.py convert-intake <id> \
-    --title "Checkout fails with TypeError when the basket is empty" \
-    --description-file /tmp/ticket.html --type bug --priority high
-```
-
-- Sentry items default to type `bug`; set `--type` for anything else.
+- Sentry items default to type `bug`; set `type` for anything else.
 - Map priority from impact, not just Sentry's level: `fatal` and high-volume errors on a
   core path are `critical`/`high`; rare, low-impact ones are `medium`/`low`.
-- A `--description-file` replaces the item's text, which would drop the Sentry details.
+- A `description` replaces the item's text, which would drop the Sentry details.
   Include the level, culprit, event count and Sentry link in your HTML — or omit it to keep
   the item's text (a link back to the source is always appended).
-- Don't pass `--assignee` or `--milestone` unless the user named them.
-- If the bug belongs to an existing epic (see **Epics** in Flow E), pass `--epic`. Use
-  `--type user_story` and `--story-points` only when that's what the item really is and
+- Don't pass `assignee` or `milestone` unless the user named them.
+- If the bug belongs to an existing epic (see **Epics** in Flow E), pass `epic`. Use
+  `type: "user_story"` and `story_points` only when that's what the item really is and
   the user wants it pointed.
 
 The response contains the new `task` (with its `task_key`). Converting an already
@@ -526,7 +498,7 @@ carry straight on into **Flow A** (plan) and **Flow B** (build) for the bugs you
 
 **Heads-up when finishing the work:** if a project has a Sentry token configured,
 ProjectLayer resolves the Sentry issue itself when a converted Sentry task is marked
-`done` or `closed` (by `update-status`, a sign-off, or the portal). So only mark such a
+`done` or `closed` (by `update_status`, a sign-off, or the portal). So only mark such a
 task done once the fix is verified. Conversely, when Sentry resolves an issue, the task is
 left open and gets a comment; don't treat that as a reason to close it.
 
@@ -536,43 +508,44 @@ left open and gets a comment; don't treat that as a reason to close it.
 
 - Task statuses (the exact strings the API expects) are `open`, `in_progress`, `on_hold`,
   `testing`, `done`, `closed`. `on_hold` means the work is paused — don't start building it
-  without checking with the user. `testing` means it's with a tester. Use `--status` on
-  `list-tasks` to filter, with several comma-separated (`--status open,in_progress`).
-- `list-tasks --test-outcome` filters on the latest round's outcome (`in_progress`,
+  without checking with the user. `testing` means it's with a tester. Use `status` on
+  `list_tasks` to filter by one or more.
+- `test_outcome` on `list_tasks` filters on the latest round's outcome (`in_progress`,
   `passed`, `failed`, `abandoned`).
 - Write operations:
-  - `update-status` → `PATCH /api/v1/tasks/{id}/status`. Every change is logged and
+  - `update_status` → `PATCH /api/v1/tasks/{id}/status`. Every change is logged and
     notifies people, so only use it when the state is real — don't churn the activity log
     with speculative flips. `testing` needs test steps (409 without them). `done`/`closed`
     records a completion time, and returns 409 if the task has open blockers or is in
     Testing (a task in Testing is finished by a sign-off, not a status change).
-  - `set-plan` → `PATCH /api/v1/tasks/{id}` with `{"claude_plan": <markdown>}`, writing only
+  - `set_plan` → `PATCH /api/v1/tasks/{id}` with `{"claude_plan": <markdown>}`, writing only
     the plan field. Storing a plan stamps `plan_updated_at`, flips `has_plan` to true, and
     clears any in-progress/errored planning state; sending an empty string would clear the
-    plan, which is why `set-plan` refuses empty input. Requires the write scope.
-  - `create-task` → `POST /api/v1/tasks`. Creates a task reported by the API key's user;
+    plan, which is why `set_plan` refuses empty input. Requires the write scope.
+  - `create_task` → `POST /api/v1/tasks`. Creates a task reported by the API key's user;
     `project_id` and `title` are required. `description` is HTML and `claude_plan` is
     Markdown.
-  - Epics: `create-task --epic` sends `epic_id` and `--story-points` sends `story_points`;
-    `list-tasks --type/--epic` send `type` and `epic_id`. `list-epics` reads epics from
+  - Epics: `create_task` sends `epic` as `epic_id`; `list_tasks` sends `type` and `epic` as
+    `type` and `epic_id`. `list_epics` reads epics from
     `GET /api/v1/tasks?type=epic` and each one's `epic_progress` from its task detail.
-  - `accept-intake` / `reject-intake` → `POST /api/v1/backlog/{id}/accept|reject`, only
-    for a `pending` item (409 otherwise). `convert-intake` → `POST
+  - `accept_intake` / `reject_intake` → `POST /api/v1/backlog/{id}/accept|reject`, only
+    for a `pending` item (409 otherwise). `convert_intake` → `POST
     /api/v1/backlog/{id}/convert` for a `pending` or `accepted` item, with optional
     `title`, `description`, `priority`, `type`, `assignee_id` and `milestone_id`
     overrides; returns the intake item plus the new `task`. All three need the key
     owner's `backlog.manage` permission as well as the write scope.
-  - `set-test-steps` → `PUT /api/v1/tasks/{id}/test-steps`; `record-result` →
-    `PATCH …/test-runs/current/results/{result-id}`; `sign-off` →
+  - `set_test_steps` → `PUT /api/v1/tasks/{id}/test-steps`; `record_result` →
+    `PATCH …/test-runs/current/results/{result-id}`; `sign_off` →
     `POST …/test-runs/current/sign-off`.
 - Task keys can use **any prefix** — there's no default; the user chooses each project's
   prefix when creating it, so keys look like `API-42` or `ACME-3` but could be anything.
-  Never assume a prefix — use the key the user gave, or look it up. Commands accept a numeric id or a key; the script matches the key
+  Never assume a prefix — use the key the user gave, or look it up. Tools accept a numeric id or a key; the server matches the key
   case-insensitively and, since the API has no by-key lookup, finds the project with that
   prefix and pages through its tasks (or through every task, if no active project has the
   prefix). So a valid key resolves regardless of prefix or how far back the task is.
-- `list-tasks` returns every matching task and does **not** include the plan text — only
-  `get-task` does. So: list to find the id, then get to read the plan. Order: most recently
-  updated first; by task number with `--project`; by latest plan with `--has-plan`.
-- Keep the API interaction to the bundled script. If you hit an endpoint the script doesn't
-  cover, prefer extending the script over ad-hoc `curl`, so error handling stays consistent.
+- `list_tasks` returns every matching task and does **not** include the plan text — only
+  `get_task` does. So: list to find the id, then get to read the plan. Order: most recently
+  updated first; by task number with `project`; by latest plan with `has_plan`.
+- Keep the API interaction to these tools. If you need an endpoint they don't cover, tell
+  the user rather than calling the API another way, so the token stays private and error
+  handling stays consistent.
